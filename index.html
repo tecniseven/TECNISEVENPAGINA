@@ -17,7 +17,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
     <script>
-       // Inicialización segura de cliente Supabase (solo clave pública publishable para frontend)
+        // Inicialización segura de cliente Supabase (solo clave pública publishable para frontend)
         const SUPABASE_URL = 'https://tlnkknbjhtemvegpyutl.supabase.co';
         const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_TKYEO8UIHCTcOduxbylJAQ_ecrwsSNk';
 
@@ -1604,6 +1604,16 @@
             'perifericos': 'Periféricos'
         };
 
+        function safeWriteLocalStorage(key, value) {
+            try {
+                localStorage.setItem(key, value);
+                return true;
+            } catch (err) {
+                console.warn(`Aviso localStorage (${key}):`, err);
+                return false;
+            }
+        }
+
         let productsData = [];
         try {
             const savedCatalog = JSON.parse(localStorage.getItem('tecniseven_catalog_v1'));
@@ -1773,20 +1783,24 @@
         }
 
         async function syncCatalogToSupabase(currentList) {
-            if (!supabaseClient) return { ok: false, reason: 'client_null' };
+            if (!window.supabaseClient) {
+                console.error('Supabase no inicializado en el navegador.');
+                return { ok: false, reason: 'client_null' };
+            }
+
             try {
-                const rows = currentList.map(productToSupabaseRow);
-                const { error: upsertError } = await supabaseClient
+                const rows = (Array.isArray(currentList) ? currentList : []).map(productToSupabaseRow);
+
+                const { error: upsertError } = await window.supabaseClient
                     .from('products')
                     .upsert(rows, { onConflict: 'id' });
 
                 if (upsertError) {
-                    console.warn('Supabase upsert products error:', upsertError.message);
-                    return { ok: false, reason: upsertError.message };
+                    console.error('Supabase upsert products error:', upsertError);
+                    return { ok: false, reason: upsertError.message || 'upsert_error' };
                 }
 
-                // Sincronizar eliminaciones comparando IDs remotos
-                const { data: existingRows, error: fetchError } = await supabaseClient
+                const { data: existingRows, error: fetchError } = await window.supabaseClient
                     .from('products')
                     .select('id');
 
@@ -1797,24 +1811,32 @@
                         .filter(id => !activeIds.has(id));
 
                     if (idsToDelete.length > 0) {
-                        await supabaseClient.from('products').delete().in('id', idsToDelete);
+                        const { error: deleteError } = await window.supabaseClient
+                            .from('products')
+                            .delete()
+                            .in('id', idsToDelete);
+
+                        if (deleteError) {
+                            console.error('Supabase delete products error:', deleteError);
+                            return { ok: false, reason: deleteError.message || 'delete_error' };
+                        }
                     }
                 }
 
                 return { ok: true };
             } catch (err) {
-                console.warn('Supabase syncCatalogToSupabase exception:', err);
-                return { ok: false, reason: err.message };
+                console.error('Supabase syncCatalogToSupabase exception:', err);
+                return { ok: false, reason: err.message || 'exception' };
             }
         }
 
         async function syncReviewToSupabase(rev, action = 'upsert') {
-            if (!supabaseClient) return;
+            if (!window.supabaseClient) return;
             try {
                 if (action === 'delete') {
-                    await supabaseClient.from('reviews').delete().eq('id', String(rev.id));
+                    await window.supabaseClient.from('reviews').delete().eq('id', String(rev.id));
                 } else {
-                    await supabaseClient.from('reviews').upsert(reviewToSupabaseRow(rev), { onConflict: 'id' });
+                    await window.supabaseClient.from('reviews').upsert(reviewToSupabaseRow(rev), { onConflict: 'id' });
                 }
             } catch (err) {
                 console.warn('Supabase syncReviewToSupabase error:', err);
@@ -1822,29 +1844,31 @@
         }
 
         async function loadDataFromSupabase() {
-            if (!supabaseClient) return;
+            if (!window.supabaseClient) return;
 
             try {
-                const { data: prodRows, error: prodErr } = await supabaseClient
+                const { data: prodRows, error: prodErr } = await window.supabaseClient
                     .from('products')
                     .select('*')
                     .order('created_at', { ascending: false });
 
                 if (!prodErr && Array.isArray(prodRows) && prodRows.length > 0) {
                     productsData = prodRows.map(supabaseRowToProduct);
-                    localStorage.setItem('tecniseven_catalog_v1', JSON.stringify(productsData));
+                    safeWriteLocalStorage('tecniseven_catalog_v1', JSON.stringify(productsData));
                     renderProducts();
                     if (!document.getElementById('admin-panel-modal')?.classList.contains('hidden')) {
                         renderAdminProductsList();
                         if (adminPreviewTab === 'catalog') renderAdminFullCatalogPreview();
                     }
+                } else if (prodErr) {
+                    console.warn('No se pudo cargar products desde Supabase:', prodErr.message);
                 }
             } catch (err) {
-                console.warn('No se pudo cargar products desde Supabase:', err);
+                console.warn('Error cargando products desde Supabase:', err);
             }
 
             try {
-                const { data: revRows, error: revErr } = await supabaseClient
+                const { data: revRows, error: revErr } = await window.supabaseClient
                     .from('reviews')
                     .select('*')
                     .eq('approved', true)
@@ -1852,12 +1876,12 @@
 
                 if (!revErr && Array.isArray(revRows) && revRows.length > 0) {
                     reviewsData = revRows.map(supabaseRowToReview);
-                    localStorage.setItem('tecniseven_reviews_v1', JSON.stringify(reviewsData));
+                    safeWriteLocalStorage('tecniseven_reviews_v1', JSON.stringify(reviewsData));
                     renderReviews();
                     if (adminMainTab === 'reviews') renderAdminReviewsList();
                 }
             } catch (err) {
-                console.warn('No se pudo cargar reviews desde Supabase:', err);
+                console.warn('Error cargando reviews desde Supabase:', err);
             }
         }
 
@@ -2105,14 +2129,14 @@
             }
 
             adminCredentials = { user: newUser, pass: newPass };
-            localStorage.setItem('tecniseven_admin_creds_v1', JSON.stringify(adminCredentials));
+            safeWriteLocalStorage('tecniseven_admin_creds_v1', JSON.stringify(adminCredentials));
             document.getElementById('admin-credentials-form')?.reset();
             showToast('✅ Credenciales de administrador actualizadas');
         }
 
         function resetAdminCredentialsToDefault() {
             adminCredentials = { ...defaultAdminCreds };
-            localStorage.setItem('tecniseven_admin_creds_v1', JSON.stringify(adminCredentials));
+            safeWriteLocalStorage('tecniseven_admin_creds_v1', JSON.stringify(adminCredentials));
             document.getElementById('admin-credentials-form')?.reset();
             showToast('🔄 Credenciales restablecidas (admin / tecniseven2026)');
         }
@@ -2706,7 +2730,7 @@
                         stock: item.stock || 'En stock',
                         price: parseFloat(item.price) || 0
                     }));
-                    localStorage.setItem('tecniseven_catalog_v1', JSON.stringify(productsData));
+                    safeWriteLocalStorage('tecniseven_catalog_v1', JSON.stringify(productsData));
                     await syncCatalogToSupabase(productsData);
                     markCatalogDirty(false);
                     renderAdminProductsList();
@@ -2868,23 +2892,27 @@
         }
 
         async function saveAndApplyCatalog() {
-            localStorage.setItem('tecniseven_catalog_v1', JSON.stringify(productsData));
+            const savedLocal = safeWriteLocalStorage('tecniseven_catalog_v1', JSON.stringify(productsData));
             const cloudResult = await syncCatalogToSupabase(productsData);
-            markCatalogDirty(false);
+
             renderProducts();
             if (adminPreviewTab === 'catalog') {
                 renderAdminFullCatalogPreview();
             }
+
             if (cloudResult.ok) {
-                showToast('💾 Guardado en local y sincronizado con Supabase');
+                markCatalogDirty(false);
+                showToast(savedLocal
+                    ? '💾 Guardado en local y sincronizado con Supabase'
+                    : '☁️ Sincronizado con Supabase (espacio local lleno por fotos)');
             } else {
-                showToast('💾 Guardado en local (revisa conexión o permisos de Supabase)');
+                showToast(`⚠️ Error en Supabase: ${cloudResult.reason}`);
             }
         }
 
         async function restoreDefaultCatalog() {
             productsData = JSON.parse(JSON.stringify(defaultProductsData));
-            localStorage.setItem('tecniseven_catalog_v1', JSON.stringify(productsData));
+            safeWriteLocalStorage('tecniseven_catalog_v1', JSON.stringify(productsData));
             await syncCatalogToSupabase(productsData);
             markCatalogDirty(false);
             resetAdminForm();
@@ -2963,7 +2991,7 @@
             };
 
             reviewsData.unshift(newReview);
-            localStorage.setItem('tecniseven_reviews_v1', JSON.stringify(reviewsData));
+            safeWriteLocalStorage('tecniseven_reviews_v1', JSON.stringify(reviewsData));
             await syncReviewToSupabase(newReview, 'upsert');
             uploadedReviewPhotoDataUrl = '';
             const fileLabel = document.getElementById('rev-photo-file-name');
@@ -3022,7 +3050,7 @@
                 return;
             }
             rev.comment = trimmed;
-            localStorage.setItem('tecniseven_reviews_v1', JSON.stringify(reviewsData));
+            safeWriteLocalStorage('tecniseven_reviews_v1', JSON.stringify(reviewsData));
             await syncReviewToSupabase(rev, 'upsert');
             renderReviews();
             renderAdminReviewsList();
@@ -3032,7 +3060,7 @@
         async function deleteAdminReview(reviewId) {
             const target = reviewsData.find(r => String(r.id) === String(reviewId));
             reviewsData = reviewsData.filter(r => String(r.id) !== String(reviewId));
-            localStorage.setItem('tecniseven_reviews_v1', JSON.stringify(reviewsData));
+            safeWriteLocalStorage('tecniseven_reviews_v1', JSON.stringify(reviewsData));
             if (target) await syncReviewToSupabase(target, 'delete');
             renderReviews();
             renderAdminReviewsList();
@@ -3041,7 +3069,7 @@
 
         function restoreDefaultReviews() {
             reviewsData = JSON.parse(JSON.stringify(defaultReviewsData));
-            localStorage.setItem('tecniseven_reviews_v1', JSON.stringify(reviewsData));
+            safeWriteLocalStorage('tecniseven_reviews_v1', JSON.stringify(reviewsData));
             renderReviews();
             renderAdminReviewsList();
             showToast('🔄 Reseñas base restauradas');
@@ -3104,9 +3132,7 @@
         // CARRITO DE COMPRAS
         // ==========================================
         function saveCartToStorage() {
-            try {
-                localStorage.setItem('tecniseven_cart_v1', JSON.stringify(cart));
-            } catch (e) {}
+            safeWriteLocalStorage('tecniseven_cart_v1', JSON.stringify(cart));
         }
 
         function addToCart(productId) {
