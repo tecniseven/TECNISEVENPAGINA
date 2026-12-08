@@ -17,13 +17,14 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
     <script>
-        // Inicialización de cliente Supabase (solo clave pública publishable para frontend)
+       // Inicialización segura de cliente Supabase (solo clave pública publishable para frontend)
         const SUPABASE_URL = 'https://tlnkknbjhtemvegpyutl.supabase.co';
         const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_TKYEO8UIHCTcOduxbylJAQ_ecrwsSNk';
 
-        const supabaseClient = (window.supabase && typeof window.supabase.createClient === 'function')
+        window.supabaseClient = (window.supabase && typeof window.supabase.createClient === 'function')
             ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
             : null;
+        const supabaseClient = window.supabaseClient;
 
         // Configuración de paleta, fuentes y sombras personalizadas para Tailwind CSS
         tailwind.config = {
